@@ -44,5 +44,8 @@ tmp
 !packages/ltx-pipelines/tests/assets/expected_hdr_ic_lora_exr/frame_*.exr
 !packages/ltx-pipelines/tests/assets/hdr_ic_lora_test_input.mp4
 
+# Surfing cat reference image, tracked directly (not LFS, not ignored)
+!images/surfing-cat.jpg
+
 # Binary files
 *.so
