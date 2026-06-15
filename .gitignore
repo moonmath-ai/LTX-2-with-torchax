@@ -9,7 +9,6 @@ checkpoints/
 
 # Virtual environments
 .venv
-.python-version
 
 # IDE settings
 .idea/

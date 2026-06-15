@@ -3,10 +3,17 @@ name = "ltx-core"
 version = "1.1.5"
 description = "Core implementation of Lightricks' LTX-2 model"
 readme = "README.md"
-requires-python = ">=3.10"
+# torchax and jax ship wheels for python >=3.11 only
+requires-python = ">=3.11"
 dependencies = [
+    # torchax needs PyTorch; the CPU wheel suffices (compute runs in JAX)
     "torch~=2.7",
     "torchaudio",
+    # torchax runs PyTorch by lowering through JAX. The extra pulls the matching
+    # jax: [tpu] -> jax[tpu] + libtpu on TPU VMs, [cpu] -> jax[cpu] on dev macs.
+    # (Use the [cuda] extra for NVIDIA GPUs.)
+    "torchax[tpu]>=0.0.12; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "torchax[cpu]>=0.0.12; sys_platform != 'linux' or platform_machine != 'x86_64'",
     "einops",
     "numpy",
     "transformers>=4.52",
@@ -14,36 +21,6 @@ dependencies = [
     "accelerate",
     "scipy>=1.14",
 ]
-
-[project.optional-dependencies]
-xformers = ["xformers"]
-fp8-trtllm = [
-    "tensorrt-llm==1.0.0",
-    "onnx>=1.16.0,<1.20.0",
-    "openmpi",
-]
-
-[tool.uv]
-conflicts = [
-  [
-    { extra = "xformers" },
-    { extra = "fp8-trtllm" },
-  ],
-]
-
-[tool.uv.sources]
-xformers = { index = "pytorch" }
-tensorrt-llm = { index = "nvidia" }
-
-[[tool.uv.index]]
-name = "pytorch"
-url = "https://download.pytorch.org/whl/cu129"
-explicit = true
-
-[[tool.uv.index]]
-name = "nvidia"
-url = "https://pypi.nvidia.com/"
-explicit = true
 
 [build-system]
 requires = ["uv_build>=0.9.8,<0.10.0"]
