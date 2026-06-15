@@ -1,0 +1,8 @@
+# Ruff lint (report only, no autofix) + format. Runs on changed files at commit time.
+# Uses the [tool.ruff] config already in pyproject.toml.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.17
+    hooks:
+      - id: ruff-format
+      - id: ruff-check
