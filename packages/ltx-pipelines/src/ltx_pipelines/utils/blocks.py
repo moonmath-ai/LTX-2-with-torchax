@@ -556,10 +556,11 @@ class ImageConditioner:
         dtype: torch.dtype,
         device: torch.device,
         registry: Registry | None = None,
+        encoder_builder: BuilderProtocol | None = None,
     ) -> None:
         self._dtype = dtype
         self._device = device
-        self._encoder_builder = Builder(
+        self._encoder_builder = encoder_builder or Builder(
             model_path=checkpoint_path,
             model_class_configurator=VideoEncoderConfigurator,
             model_sd_ops=VAE_ENCODER_COMFY_KEYS_FILTER,
@@ -675,17 +676,19 @@ class AudioDecoder:
         dtype: torch.dtype,
         device: torch.device,
         registry: Registry | None = None,
+        decoder_builder: BuilderProtocol | None = None,
+        vocoder_builder: BuilderProtocol | None = None,
     ) -> None:
         self._checkpoint_path = checkpoint_path
         self._dtype = dtype
         self._device = device
-        self._decoder_builder = Builder(
+        self._decoder_builder = decoder_builder or Builder(
             model_path=checkpoint_path,
             model_class_configurator=AudioDecoderConfigurator,
             model_sd_ops=AUDIO_VAE_DECODER_COMFY_KEYS_FILTER,
             registry=registry or DummyRegistry(),
         )
-        self._vocoder_builder = Builder(
+        self._vocoder_builder = vocoder_builder or Builder(
             model_path=checkpoint_path,
             model_class_configurator=VocoderConfigurator,
             model_sd_ops=VOCODER_COMFY_KEYS_FILTER,
