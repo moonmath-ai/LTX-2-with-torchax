@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -5,6 +6,8 @@ from typing import NamedTuple
 import torch
 
 from ltx_core.loader.primitives import LoraStateDictWithStrength, StateDict
+
+logger = logging.getLogger(__name__)
 
 
 class LoraProduct(NamedTuple):
@@ -130,6 +133,48 @@ def fuse_lora_weights(
             yield k, v.to(device=original_device) if preserve_input_device else v
 
 
+def lora_coverage(
+    model_sd: StateDict,
+    lora_sd_and_strengths: list[LoraStateDictWithStrength],
+) -> tuple[set[str], set[str]]:
+    """Split the LoRA target weight keys into (matched, unmatched) against ``model_sd``.
+
+    A LoRA key contributes a target ``...weight`` (its ``.lora_A.weight`` suffix
+    stripped); ``matched`` are targets that exist in the model, ``unmatched`` are
+    those that do not. Run this on the **renamed** LoRA state dict (after the SDOps
+    prefix map), so a non-empty ``unmatched`` means the renaming did not land the
+    keys in the model namespace -- the silent-no-op failure mode of the fuser.
+    """
+    targets = _affected_weight_keys(lora_sd_and_strengths)
+    matched = {t for t in targets if t in model_sd.sd}
+    return matched, targets - matched
+
+
+def assert_lora_coverage(
+    model_sd: StateDict,
+    lora_sd_and_strengths: list[LoraStateDictWithStrength],
+    *,
+    strict: bool = False,
+) -> None:
+    """Warn (or raise, when ``strict``) if any LoRA target key misses the model.
+
+    Surfaces the mismatch the fuser would otherwise drop silently, so loading a
+    standard LTX-2.3 LoRA with the wrong renaming map is loud, not a quiet no-op.
+    """
+    matched, unmatched = lora_coverage(model_sd, lora_sd_and_strengths)
+    if not unmatched:
+        return
+    sample = sorted(unmatched)[:10]
+    msg = (
+        f"LoRA: {len(unmatched)} target key(s) have no match in the model "
+        f"({len(matched)} matched). Likely a prefix/namespace mismatch in the renaming map. "
+        f"First unmatched: {sample}"
+    )
+    if strict:
+        raise ValueError(msg)
+    logger.warning(msg)
+
+
 def apply_loras(
     model_sd: StateDict,
     lora_sd_and_strengths: list[LoraStateDictWithStrength],
@@ -139,6 +184,7 @@ def apply_loras(
     """Fuse LoRAs into ``model_sd`` and place the results in ``destination_sd``.
     When ``destination_sd`` is provided, the fused tensors are placed directly into it.
     """
+    assert_lora_coverage(model_sd, lora_sd_and_strengths)
     fused_iter = fuse_lora_weights(
         model_sd,
         lora_sd_and_strengths,

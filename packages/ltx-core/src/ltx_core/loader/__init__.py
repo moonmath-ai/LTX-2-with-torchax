@@ -1,6 +1,6 @@
 """Loader utilities for model weights, LoRAs, and safetensor operations."""
 
-from ltx_core.loader.fuse_loras import apply_loras
+from ltx_core.loader.fuse_loras import apply_loras, assert_lora_coverage, lora_coverage
 from ltx_core.loader.helpers import (
     create_meta_model,
     load_state_dict,
@@ -54,7 +54,9 @@ __all__ = [
     "StateDictLoader",
     "StateDictRegistry",
     "apply_loras",
+    "assert_lora_coverage",
     "create_meta_model",
     "load_state_dict",
+    "lora_coverage",
     "read_model_config",
 ]
