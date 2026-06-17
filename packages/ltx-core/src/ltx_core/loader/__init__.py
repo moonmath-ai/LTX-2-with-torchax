@@ -18,6 +18,8 @@ from ltx_core.loader.primitives import (
 from ltx_core.loader.registry import DummyRegistry, Registry, StateDictRegistry
 from ltx_core.loader.sd_ops import (
     LTXV_LORA_COMFY_RENAMING_MAP,
+    LTXV_LORA_DIFFUSERS_RENAMING_MAP,
+    LTXV_LORA_RENAMING_MAP,
     ContentMatching,
     ContentReplacement,
     KeyValueOperation,
@@ -30,6 +32,8 @@ from ltx_core.loader.single_gpu_model_builder import SingleGPUModelBuilder
 
 __all__ = [
     "LTXV_LORA_COMFY_RENAMING_MAP",
+    "LTXV_LORA_DIFFUSERS_RENAMING_MAP",
+    "LTXV_LORA_RENAMING_MAP",
     "ContentMatching",
     "ContentReplacement",
     "DummyRegistry",

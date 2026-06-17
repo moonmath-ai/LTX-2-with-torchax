@@ -130,6 +130,29 @@ LTXV_LORA_COMFY_RENAMING_MAP = (
     SDOps("LTXV_LORA_COMFY_PREFIX_MAP").with_matching().with_replacement("diffusion_model.", "")
 )
 
+# Diffusers exports the transformer under a ``transformer.`` prefix instead of
+# ComfyUI's ``diffusion_model.``; the inner module names already match (the LTX-2.3
+# transformer uses Diffusers-style leaves: to_q/to_k/to_v/to_out.0, ff.net.0.proj).
+# Stripping ``transformer.`` lands the keys in the bare transformer namespace, the
+# same target the Comfy map produces. ``transformer.`` only ever appears as the
+# leading prefix (inner blocks are ``transformer_blocks`` with an underscore), so
+# the str-replace cannot corrupt an inner key.
+LTXV_LORA_DIFFUSERS_RENAMING_MAP = (
+    SDOps("LTXV_LORA_DIFFUSERS_PREFIX_MAP").with_matching().with_replacement("transformer.", "")
+)
+
+# Format-agnostic map: strips whichever of the two known prefixes is present, so a
+# standard LTX-2.3 LoRA loads without the caller having to know its export tool.
+# Order is safe both ways: after ``diffusion_model.`` is removed a Comfy key starts
+# with ``transformer_blocks`` (underscore, no match for ``transformer.``); a
+# Diffusers key only matches the second replacement.
+LTXV_LORA_RENAMING_MAP = (
+    SDOps("LTXV_LORA_PREFIX_MAP")
+    .with_matching()
+    .with_replacement("diffusion_model.", "")
+    .with_replacement("transformer.", "")
+)
+
 LTXV_LORA_COMFY_TARGET_MAP = (
     SDOps("LTXV_LORA_COMFY_TARGET_MAP")
     .with_matching()
