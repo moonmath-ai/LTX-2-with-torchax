@@ -38,11 +38,12 @@ from ltx_core.model.transformer.modality import Modality
 from ltx_pipelines.utils import combined_image_conditionings
 from ltx_pipelines.utils.args import ImageConditioningInput
 from ltx_pipelines.utils.blocks import (
+    VAE_DECODER_COMFY_KEYS_FILTER,
     AudioDecoder,
     DiffusionStage,
     ImageConditioner,
     PromptEncoder,
-    VideoDecoder,
+    VideoDecoderConfigurator,
     VideoUpsampler,
 )
 from ltx_pipelines.utils.constants import DEFAULT_NEGATIVE_PROMPT, STAGE_2_DISTILLED_SIGMAS, detect_params
@@ -206,13 +207,50 @@ def build_jitted_transformer(loras: tuple[LoraPathStrengthAndSDOps, ...] = ()) -
     return JittedX0Model(X0Model(builder.build(dtype=DTYPE)).eval())
 
 
+class _RawVideoDecode(torch.nn.Module):
+    def __init__(self, vae: torch.nn.Module) -> None:
+        super().__init__()
+        self.vae = vae
+
+    def forward(self, latent: torch.Tensor) -> torch.Tensor:
+        return self.vae(latent, generator=None)
+
+
+class JittedVideoDecoder(torch.nn.Module):
+    """VAE video decode jit'd on the JAX device (~100x the CPU decode).
+
+    Enabled by removing the conv layers' weight @property aliases (which broke
+    torchax's param swap). decode_to_cpu() must be called inside `with env:`.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        vae = (
+            EagerModelBuilder(
+                model_path=CKPT,
+                model_class_configurator=VideoDecoderConfigurator,
+                model_sd_ops=VAE_DECODER_COMFY_KEYS_FILTER,
+            )
+            .build(dtype=DTYPE)
+            .eval()
+        )
+        self._jitted = JittableModule(_RawVideoDecode(vae))
+
+    def decode_to_cpu(self, latent: torch.Tensor) -> torch.Tensor:
+        decoded = self._jitted(latent)  # (1, 3, F, H, W) on jax
+        # to_rgb: (3, F, H, W) -> (F, H, W, 3), [-1, 1] -> [0, 1]
+        rgb = decoded[0].permute(1, 2, 3, 0).add(1.0).mul(0.5).clamp(0.0, 1.0)
+        return to_cpu(rgb)
+
+
 # --- CPU stages (native torch) ---
 prompt_encoder = PromptEncoder(checkpoint_path=CKPT, gemma_root=GEMMA, dtype=DTYPE, device=cpu)
 image_conditioner = ImageConditioner(checkpoint_path=CKPT, dtype=DTYPE, device=cpu)
 # float32 on CPU (like the decoders); bf16 convs mix dtypes and error.
 upsampler = VideoUpsampler(checkpoint_path=CKPT, upsampler_path=UPSAMPLER, dtype=torch.float32, device=cpu)
-video_decoder = VideoDecoder(checkpoint_path=CKPT, dtype=torch.float32, device=cpu)
 audio_decoder = AudioDecoder(checkpoint_path=CKPT, dtype=torch.float32, device=cpu)
+# video VAE decode runs jit'd on jax (~100x the CPU decode); audio stays on CPU.
+video_decoder = JittedVideoDecoder()
 
 # --- stage-1 transformer resident on jax. Stage 2 (+distilled LoRA) is built later,
 # after freeing stage 1, so only one ~38 GB transformer is resident at a time (full-res HBM). ---
@@ -329,13 +367,15 @@ with timed("stage 2 denoise (compile + steps)"), env:
         ),
         audio=ModalitySpec(context=a_context_p, noise_scale=noise_scale, initial_latent=a1.latent),
     )
-    v2_latent_cpu = to_cpu(v2.latent)
     a2_latent_cpu = to_cpu(a2.latent)
-print("denoise done. video latent:", tuple(v2_latent_cpu.shape))
+print("denoise done. video latent:", tuple(v2.latent.shape))
 
-# --- decode on CPU ---
-with timed("decode video+audio + encode (CPU)"):
-    video = video_decoder(v2_latent_cpu, None, generator=generator)
+# --- video VAE decode jit'd on jax; audio decode on CPU ---
+with timed("video decode (jit, jax)"), env:
+    video_frames = video_decoder.decode_to_cpu(v2.latent)
+with timed("audio decode + encode (CPU)"):
     audio = audio_decoder(a2_latent_cpu)
-    encode_video(video=video, fps=FPS, audio=audio, output_path="/tmp/out_two_stage.mp4", video_chunks_number=1)
+    encode_video(
+        video=iter([video_frames]), fps=FPS, audio=audio, output_path="/tmp/out_two_stage.mp4", video_chunks_number=1
+    )
 print("wrote /tmp/out_two_stage.mp4")
