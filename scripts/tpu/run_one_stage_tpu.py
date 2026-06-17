@@ -20,6 +20,7 @@ is jit'd (JittedX0Model), so the denoise steps are cheap after one compile.
 """
 
 # ruff: noqa: T201
+import os
 import pathlib
 import time
 from collections.abc import Iterator
@@ -58,6 +59,16 @@ NEG = "worst quality, blurry"
 SEED = 0
 H, W, FRAMES, FPS = 512, 512, 49, 24.0
 STEPS = 30
+
+# Persistent compilation cache: the ~60 s transformer compile is written to disk
+# and reused by any *later process* at the same shape (a new prompt at the same
+# resolution is a cache hit; a different resolution recompiles). In-process reuse
+# across denoise steps / prompts already happens via JittableModule.
+jax.config.update(
+    "jax_compilation_cache_dir",
+    os.environ.get("JAX_COMPILATION_CACHE_DIR", str(pathlib.Path.home() / "jax_cache")),
+)
+jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
 
 env = torchax.default_env()  # NOT enabled globally; scoped to the denoise via `with env:`
 cpu = torch.device("cpu")
