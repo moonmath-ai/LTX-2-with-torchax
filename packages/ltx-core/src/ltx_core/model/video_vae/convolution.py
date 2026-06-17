@@ -258,10 +258,6 @@ class DualConv3d(nn.Module):
 
         return x
 
-    @property
-    def weight(self) -> torch.Tensor:
-        return self.weight2
-
 
 class CausalConv3d(nn.Module):
     def __init__(
@@ -311,7 +307,3 @@ class CausalConv3d(nn.Module):
             x = torch.concatenate((first_frame_pad, x, last_frame_pad), dim=2)
         x = self.conv(x)
         return x
-
-    @property
-    def weight(self) -> torch.Tensor:
-        return self.conv.weight
