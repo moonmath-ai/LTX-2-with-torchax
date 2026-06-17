@@ -149,19 +149,25 @@ class EagerModelBuilder(Generic[ModelType], ModelBuilderProtocol[ModelType], LoR
         dtype: torch.dtype | None = None,
         **kwargs: object,  # noqa: ARG002
     ) -> ModelType:
-        config = self.model_config()
-        meta_model = self.meta_model(config, self.module_ops)
-
-        cpu_sd = _resolve_cpu_state_dict(
-            model_path=self.model_path,
-            loras=self.loras,
-            loader=self.model_loader,
-            registry=self.registry,
-            dtype=dtype,
-            model_sd_ops=self.model_sd_ops,
-            lora_load_device=self.lora_load_device,
-            fuse_rule=self.fuse_rule,
-        )
+        # Build the meta model and resolve the fused CPU state dict with torchax
+        # modes OFF: these are plain CPU torch + safetensors ops, and if torchax
+        # is globally enabled it intercepts the safetensors `.to(cpu)` and the
+        # meta-device module construction (ValueError on UntypedStorage).
+        # disable_temporarily() is a no-op when torchax is not enabled, so this is
+        # safe whether or not the caller has called enable_globally().
+        with torchax.disable_temporarily():
+            config = self.model_config()
+            meta_model = self.meta_model(config, self.module_ops)
+            cpu_sd = _resolve_cpu_state_dict(
+                model_path=self.model_path,
+                loras=self.loras,
+                loader=self.model_loader,
+                registry=self.registry,
+                dtype=dtype,
+                model_sd_ops=self.model_sd_ops,
+                lora_load_device=self.lora_load_device,
+                fuse_rule=self.fuse_rule,
+            )
 
         # Stream each weight onto the JAX device, dropping the CPU tensor as it
         # lands so host RAM never holds the whole model twice. to_xla() does not
