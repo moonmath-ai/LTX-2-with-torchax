@@ -68,12 +68,17 @@ def apply_split_rotary_emb(
     first_half_input = split_input[..., :1, :]
     second_half_input = split_input[..., 1:, :]
 
-    output = split_input * cos_freqs.unsqueeze(-2)
-    first_half_output = output[..., :1, :]
-    second_half_output = output[..., 1:, :]
-
-    first_half_output.addcmul_(-sin_freqs.unsqueeze(-2), second_half_input)
-    second_half_output.addcmul_(sin_freqs.unsqueeze(-2), first_half_input)
+    # Build the rotated halves out-of-place. The previous form mutated slice
+    # views of `output` in place via addcmul_; under torchax/JAX a slice is an
+    # immutable copy, so those writes were silently dropped and the rotation was
+    # lost entirely (output collapsed to split_input * cos), giving positionless
+    # attention -> noise. The math here is identical to the old in-place version:
+    # first = cos*in_first - sin*in_second, second = cos*in_second + sin*in_first.
+    cos = cos_freqs.unsqueeze(-2)
+    sin = sin_freqs.unsqueeze(-2)
+    first_half_output = first_half_input * cos - sin * second_half_input
+    second_half_output = second_half_input * cos + sin * first_half_input
+    output = torch.cat([first_half_output, second_half_output], dim=-2)
 
     output = rearrange(output, "... d r -> ... (d r)")
     if needs_reshape:
