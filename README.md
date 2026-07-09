@@ -1,3 +1,61 @@
+# LTX-2 on TPU with torchax
+
+> **This repository is a derivative of [Lightricks/LTX-2](https://github.com/Lightricks/LTX-2).**
+> It adds a PyTorch-on-TPU inference path (PyTorch lowered through JAX, via `torchax`) on top of the upstream LTX-2 audio-video diffusion model.
+> The upstream code is unchanged except for a thin porting layer (see [What this fork adds](#what-this-fork-adds)).
+> It is licensed under the LTX-2 Community License Agreement (see [`LICENSE`](LICENSE)), the same license as upstream.
+> Built with LTX-2.
+
+## What this fork adds
+
+The TPU work is a small layer on top of upstream:
+
+- **`scripts/tpu/`**: a torchax bring-up and chip smoke (`tpu_smoke_torchax.py`) plus the one-stage, two-stage, and IC-LoRA TPU drivers.
+- **`ltx_core/loader/eager_model_builder.py`**: a resident (non-offloading) model builder for the torchax/JAX path, alongside the CUDA `SingleGPUModelBuilder`.
+- **LoRA loading on the JAX path**: Diffusers plus universal renaming maps and key-mismatch detection (`loader/fuse_loras.py`, `loader/sd_ops.py`).
+- **Small correctness and perf edits**: out-of-place RoPE rotation (torchax drops in-place view writes, which silently corrupted the output), `gpu_model` eviction made a no-op off CUDA, and a VAE convolution cleanup that unblocks `jax.jit`.
+
+## Running on TPU (torchax)
+
+The path is **torchax** (PyTorch lowered through JAX), not `torch_xla`.
+Plain `uv sync` builds the environment: CPU torch (the compute happens in JAX) plus `jax[tpu]` plus `torchax`.
+It is verified on both v6e and v7 / Ironwood (`tpu7x`) with no workarounds.
+
+```bash
+uv sync                                          # CPU torch + jax[tpu] + torchax
+uv run python scripts/tpu/tpu_smoke_torchax.py   # verify the chip
+uv run python scripts/tpu/run_two_stage_tpu.py   # text/image-to-video on TPU
+```
+
+Weights are local `.safetensors` files (the loader has no URL support).
+Download them from the [LTX-2.3 HuggingFace repository](https://huggingface.co/Lightricks/LTX-2.3) and the [Gemma text encoder](https://huggingface.co/google/gemma-3-12b-it-qat-q4_0-unquantized), then point the driver's `WEIGHTS` path at your local directory.
+
+### Memory reality
+
+The chip generation matters, because the model is large:
+
+- LTX-2.3 is ~22B (14B video + 5B audio) plus a Gemma-3-12B text encoder: ~70 GB of weights.
+  A v6e-1 has only ~32 GB HBM, so the model does **not** fit on one v6e chip.
+- A **v7 / Ironwood `tpu7x` chip has 192 GB HBM** (JAX exposes the 2 cores as ~102 GB each).
+  The 22B transformer (~43 GB bf16) fits on a single core; the full 22B plus Gemma (~67 GB) also fits on one core, and sharding across both cores (JAX/GSPMD via torchax) unlocks the full 192 GB.
+  So on v7 you do **not** need a multi-chip slice or block offload for inference.
+- The CUDA path survives small VRAM via `BlockStreamingWrapper` (only 2 of 48 transformer blocks resident, async host-to-device copy on CUDA streams).
+  That offload is **CUDA-specific and not ported to the JAX path**; it is only needed on memory-tight chips like the v6e.
+
+### Why torchax, not torch_xla
+
+We first brought the chip up on `torch_xla` and it worked, but the v7 path needed three fragile workarounds:
+
+- A **nightly torch_xla**: stable 2.9.0's PJRT framework was too old for any Ironwood-capable libtpu and failed at execute with `Unexpected PJRT_ExecuteOptions size: expected 112, got 80`.
+- A **libtpu override**: the `torch_xla[tpu]` default pulls a pre-Ironwood libtpu 0.0.21 (`TPU initialization failed: No ... device found`); stable 0.0.41 had to be pinned over it.
+- A **`TPU_SKIP_MDS_QUERY` env bypass**: the GCE `tpu-env` metadata uses `TPU_`-prefixed keys that `torch_xla`'s metadata path does not expect (`KeyError: 'ACCELERATOR_TYPE'`).
+
+`torchax` has none of these: `jax[tpu]` rides JAX's clean Ironwood support.
+
+---
+
+<!-- Below this line is the original upstream LTX-2 README, unchanged. -->
+
 # LTX-2
 
 [![Website](https://img.shields.io/badge/Website-LTX-181717?logo=google-chrome)](https://ltx.io)
